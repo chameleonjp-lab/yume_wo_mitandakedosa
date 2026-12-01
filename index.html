@@ -1049,17 +1049,33 @@
         bestScoreBox.textContent = t("bestEmpty");
       }
 
+      function readBestDataForUpdate() {
+        try {
+          const raw = localStorage.getItem(BEST_KEY);
+          if (raw === null) return { hasClear: false, bestScore: null, hadRetire: false };
+          const data = JSON.parse(raw);
+          if (!data || typeof data.hasClear !== "boolean" ||
+              typeof data.hadRetire !== "boolean" ||
+              (data.hasClear ? !Number.isFinite(data.bestScore) : data.bestScore !== null)) return null;
+          return data;
+        } catch (error) {
+          // A failed or unrecognized read does not authorize replacing an existing record.
+          return null;
+        }
+      }
+
       function saveClearScore(score) {
-        const data = getBestData();
-        if (!data.hasClear || score > data.bestScore) {
-          saveBestData({ hasClear: true, bestScore: Math.round(score), hadRetire: data.hadRetire });
+        if (!Number.isFinite(score)) return;
+        const data = readBestDataForUpdate();
+        if (data && (!data.hasClear || score > data.bestScore)) {
+          saveBestData({ ...data, hasClear: true, bestScore: Math.round(score) });
         }
       }
 
       function saveRetireRecord() {
-        const data = getBestData();
-        if (!data.hasClear) {
-          saveBestData({ hasClear: false, bestScore: null, hadRetire: true });
+        const data = readBestDataForUpdate();
+        if (data && !data.hasClear && !data.hadRetire) {
+          saveBestData({ ...data, hadRetire: true });
         }
       }
 
