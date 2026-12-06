@@ -772,7 +772,10 @@
       background: #000; color: #fff; min-height: 44px; white-space: normal;
     }
     .ranking-link { display: block; text-align: center; text-decoration: none; min-height: 44px; }
-    #copyPanel[hidden], #restoreResultButton[hidden] { display: none; }
+    #copyPanel[hidden], #restoreResultButton[hidden], #saveResultImage[hidden] { display: none; }
+    #saveResultImage { text-align:center; }
+    #resultImageStatus:empty { display:none; }
+    #resultImageStatus a { color:#b9f7ff; }
   </style>
 </head>
 <body>
@@ -843,7 +846,9 @@
         <div id="finalScoreBox" class="final-score">0pt</div>
         <p id="resultStorage" class="small-note" aria-live="polite"></p>
         <div class="button-stack">
-          <button id="shareResultButton" class="primary-button x-share" type="button" data-i18n="share">Xでシェア</button>
+          <button id="shareResultButton" class="primary-button x-share" type="button" data-i18n="share" disabled>Xでシェア</button>
+          <a id="saveResultImage" class="secondary-button" download="yume-result.png" hidden></a>
+          <p id="resultImageStatus" class="small-note" role="status" aria-live="polite"></p>
           <a class="secondary-button ranking-link" data-i18n="ranking" href="https://chameleonjp-lab.github.io/chameleonjp_lab/ranking.html?game=yume_wo_mitandakedosa" target="_blank" rel="noopener noreferrer">ランキング</a>
           <button id="restartButton" class="secondary-button" type="button" data-i18n="replay">再ゲーム</button>
           <button id="finishButton" class="secondary-button" type="button" data-i18n="home">ゲーム終了</button>
@@ -1003,6 +1008,8 @@
         resultScreen.classList.remove("active");
         screen.classList.add("active");
         screen.scrollTop = 0;
+        if (screen === resultScreen && lastResult) refreshResultImage(lastResult);
+        else discardResultImage();
       }
 
       function showHome() {
@@ -2137,8 +2144,73 @@
       otherGamesButton.addEventListener("click", () => {
         window.location.href = LAB_URL;
       });
-      shareResultButton.addEventListener("click", () => {
-        if (lastResult) handleShare(lastResult);
+      const saveResultImage=document.getElementById("saveResultImage");
+      const resultImageStatus=document.getElementById("resultImageStatus");
+      let imageRevision=0, resultImage=null, shareBusy=false;
+
+      function discardResultImage() {
+        imageRevision++;
+        if(resultImage)URL.revokeObjectURL(resultImage.objectUrl);
+        resultImage=null;shareBusy=false;
+        saveResultImage.hidden=true;saveResultImage.removeAttribute("href");
+        shareResultButton.disabled=true;
+        resultImageStatus.replaceChildren();
+      }
+
+      function refreshResultImage(result) {
+        discardResultImage();
+        const revision=imageRevision, language=i18n.getLanguage();
+        const words=YumeShare.imageLabels(language);
+        // Read precisely the result values rendered from this round, not an earlier storage record or leaderboard.
+        const rows=Array.from(resultDetails.children, row=>[row.firstChild.textContent,row.lastChild.textContent]);
+        const displayScore=formatNumber(result.score) + " " + t("points");
+        void YumeShare.resultImage({
+          title:document.querySelector("#homeScreen h1").textContent,
+          resultLabel:t("result"),result:resultTitle.textContent,score:finalScoreBox.textContent,rows
+        }).then(blob=>{
+          if(revision!==imageRevision||result!==lastResult)return;
+          const file=new File([blob],"yume-result.png",{type:"image/png"});
+          const objectUrl=URL.createObjectURL(blob);
+          resultImage={objectUrl,payload:YumeShare.resultPayload(language,GAME_URL,result,displayScore,file),words};
+          saveResultImage.href=objectUrl;saveResultImage.textContent=words[0];saveResultImage.hidden=false;
+          shareResultButton.disabled=false;
+        }).catch(()=>{
+          if(revision!==imageRevision)return;
+          shareResultButton.disabled=false;resultImageStatus.textContent=words[2];
+        });
+      }
+
+      function showImageFallback(intent, message) {
+        const link=document.createElement("a");
+        link.href=intent;link.target="_blank";link.rel="noopener noreferrer";link.textContent=t("share");
+        resultImageStatus.replaceChildren(message+" ",link);
+      }
+
+      shareResultButton.addEventListener("click", async () => {
+        if(!lastResult||!resultScreen.classList.contains("active")||shareBusy)return;
+        if(!resultImage){refreshResultImage(lastResult);return;}
+        const revision=imageRevision;
+        const {payload,words}=resultImage;
+        const intent=YumeShare.resultIntent(payload);
+        resultImageStatus.replaceChildren();
+        let native=false;
+        try {native=typeof navigator.share==="function"&&navigator.canShare?.(payload)===true;}catch(_){}
+        if(!native){
+          saveResultImage.click();
+          window.open(intent,"_blank","noopener,noreferrer");
+          showImageFallback(intent,words[1]);
+          return;
+        }
+        shareBusy=true;shareResultButton.disabled=true;
+        try{await navigator.share(payload);}
+        catch(error){
+          if(revision!==imageRevision)return;
+          if(error?.name==="AbortError"){resultImageStatus.textContent=words[3];return;}
+          // The original user activation may be lost. Offer a new, explicit link and retain the save link.
+          showImageFallback(intent,words[1]);
+        }finally{
+          if(revision===imageRevision){shareBusy=false;shareResultButton.disabled=false;}
+        }
       });
       document.getElementById("rankingRetryButton").addEventListener("click", () => { void requestRankingsForResult(lastResult); });
       bestRankingTab.addEventListener("click", () => renderRankingList("best"));
@@ -2203,6 +2275,7 @@
         updateBestScoreBox();
         if (lastResult) {
           renderResultDetails(lastResult);
+          if(resultScreen.classList.contains("active"))refreshResultImage(lastResult);
           renderRankingList(firstRankingTab.classList.contains("active") ? "first" : "best");
           if (lastResult.summary) renderRankingSummary(lastResult.score, ...lastResult.summary);
           renderRankingReadState(lastResult);
