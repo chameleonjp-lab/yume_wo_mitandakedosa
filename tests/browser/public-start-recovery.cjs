@@ -102,6 +102,11 @@ async function main() {
     const first = await open('first');
     await first.click('#startButton');
     await first.locator('#countdownOverlay.show').waitFor({ state: 'visible' });
+    await first.click('#retireButton');
+    await first.locator('#restartButton').waitFor({ state: 'visible' });
+    assert.deepEqual(await backup(first), [], 'an abandoned countdown cannot persist a receipt');
+    await first.click('#restartButton');
+    await first.locator('#countdownOverlay.show').waitFor({ state: 'visible' });
     assert.deepEqual(await backup(first), [], 'countdown must not count a game');
     await first.locator('#countdownOverlay').waitFor({ state: 'hidden' });
     const [row] = await until(() => backup(first), rows => rows.length === 1);
