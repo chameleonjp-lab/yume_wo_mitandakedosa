@@ -26,6 +26,7 @@ try {
    const contentType=name.endsWith('.js')?'text/javascript':name.endsWith('.jpg')?'image/jpeg':'text/html; charset=utf-8';
    return route.fulfill({contentType,body:await readFile(resolve(staged,name))});
  });
+ await context.routeWebSocket('**/*', ws=>ws.close());
  const page=await context.newPage();
  await page.clock.install({time:new Date('2026-12-09T14:59:54Z')});
  await page.goto(official+prefix);
@@ -50,6 +51,24 @@ try {
    assert.ok(Number.isSafeInteger(item.startedAt));
    return item;
  };
+ // Delay only the first frame queued by starting the game. Release it after
+ // retiring and returning home, as a delayed frame after foregrounding could.
+ await page.evaluate(() => {
+   const raf = window.requestAnimationFrame.bind(window);
+   window.requestAnimationFrame = callback => {
+     window.requestAnimationFrame = raf;
+     window.heldStartFrame = () => callback(performance.now());
+     return Number.MAX_SAFE_INTEGER;
+   };
+ });
+ await page.locator('#startButton').click();
+ assert.equal(await page.evaluate(() => typeof window.heldStartFrame), 'function');
+ await page.locator('#retireButton').click();
+ await page.locator('#finishButton').click();
+ await page.evaluate(() => window.heldStartFrame());
+ await page.clock.runFor(5500);
+ assert.equal(await page.locator('#countdownOverlay.show').count(),0,'retiring before the first frame must cancel pending start');
+ assert.deepEqual(await received(),[],'stale frame must not count a retired play');
  await page.locator('#startButton').click();
  await page.clock.runFor(50);
  assert.equal(await page.locator('#countdownOverlay.show').isVisible(),true);
@@ -66,5 +85,5 @@ try {
  assert.ok(second.startedAt>first.startedAt);
  await page.clock.runFor(500);
  assert.equal((await received()).length,2);
- console.log('Packaged Chromium: home/countdown/early retire 0, playable 1, retirement unchanged, replay +1 with new UUID; receiver mocked.');
+ console.log('Packaged Chromium: home/countdown/retire before the first frame or during countdown 0, playable 1, retirement unchanged, replay +1 with new UUID; receiver mocked.');
 } finally { await browser.close(); }

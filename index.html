@@ -1814,11 +1814,13 @@ function createPlayStartHandoff(win, {
         currentParticipation = YumeCommonState.snapshotParticipation(getPlayerName());
         saveRankingName();
         stopLoop();
-        state = makeState();
-        state.countingDown = true;
+        const run = makeState();
+        state = run;
+        run.countingDown = true;
         clearEntities();
         showScreen(gameScreen);
         requestAnimationFrame(() => {
+          if (state !== run || !run.countingDown || !gameScreen.classList.contains("active")) return;
           const size = stageSize();
           setPlayerPosition(size.width / 2);
           updateHud();
