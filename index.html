@@ -893,7 +893,7 @@
       const GAME_TITLE = "🌠夢を見たんだけどさ🌠";
       const GAME_DESC = "夜空から降ってくる流星を避けながら、赤い流星を壊し、🍶を拾って生きのびる60秒ゲームです。";
       const GAME_URL = "https://chameleonjp-lab.github.io/yume_wo_mitandakedosa/";
-      const LAB_URL = "https://chameleonjp.codeberg.page/chameleonjp_lab/";
+      const LAB_URL = (globalThis.location?.origin === "https://chameleonjp.com" ? "https://chameleonjp.com/chameleonjp_lab/" : "https://chameleonjp-lab.github.io/chameleonjp_lab/");
       const BEST_KEY = "yume_mitandakedosa_best_codeberg_v1";
       const RANKING_NAME_KEY = "yume_mitandakedosa_ranking_name_v1";
       const SUPABASE_URL = "https://mlpnjgezrnhdxsxolyzj.supabase.co";
