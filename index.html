@@ -1038,7 +1038,8 @@ function createPlayStartHandoff(win, {
   const createdHere = new Set();
   const observedOnDisk = new Set();
   const backup = createPlayStartBackup(win);
-  const backed = new Map(), putting = new Map(), conflicts = new Set();
+  const backed = new Map(), putting = new Map(), conflicts = new Set(), volatile = new Set();
+  let storageTimer, storageDelay = 1000;
   let restoring, sharedProof = false;
   let backupFailures = 0, backupRetryAt = 0;
   let module;
@@ -1091,11 +1092,41 @@ function createPlayStartHandoff(win, {
     } catch { report("start_storage_read_failed"); return false; }
   }
   function retainInBackup(id, receipt) {
-    if (!backup || putting.has(id)) return;
+    if (!backup || putting.has(id) || backed.has(id)) return;
     const raw=JSON.stringify(receipt);
-    const write=backup.put(id,raw).then(()=>backed.set(id,raw))
-      .catch(()=>report("start_backup_write_failed")).finally(()=>putting.delete(id));
+    const write=backup.put(id,raw).then(()=>{backed.set(id,raw);volatile.delete(id);})
+      .catch(()=>report("start_backup_write_failed")).finally(()=>{putting.delete(id);armStorage();});
     putting.set(id,write);
+  }
+  function armStorage() {
+    if (!volatile.size) {
+      if(storageTimer!==undefined)win.clearTimeout(storageTimer);
+      storageTimer=undefined;storageDelay=1000;
+    } else if(storageTimer===undefined) {
+      storageTimer=win.setTimeout(()=>{
+        storageTimer=undefined;storageDelay=Math.min(60000,storageDelay*2);void flush();
+      },storageDelay);
+    }
+  }
+  function restoreVolatile(allowBackup=true) {
+    for (const id of volatile) {
+      if (backed.has(id)||observedOnDisk.has(id)||!memory.has(id)||conflicts.has(id)) {volatile.delete(id);continue;}
+      const receipt=memory.get(id);
+      try {
+        const raw=win.localStorage.getItem(keyPrefix+id);
+        let prior;
+        try {prior=readReceipt(raw);} catch {
+          conflicts.add(id);volatile.delete(id);report("invalid_start_retained");continue;
+        }
+        if(prior&&prior.startedAt!==receipt.startedAt) {
+          conflicts.add(id);volatile.delete(id);report("start_backup_identity_conflict");continue;
+        }
+        if(prior)remember(id,prior);
+        if(prior||persist(id,receipt)){volatile.delete(id);continue;}
+      } catch {}
+      if(allowBackup)retainInBackup(id,receipt);
+    }
+    armStorage();
   }
   function recoverBackup() {
     restoring ??= (async()=>{
@@ -1143,7 +1174,7 @@ function createPlayStartHandoff(win, {
       const receipt = {startedAt:now(), legacyAttempted:false};
       createdHere.add(id);
       memory.set(id,receipt);
-      if (!persist(id,receipt)) retainInBackup(id,receipt);
+      if (!persist(id,receipt)) {volatile.add(id);retainInBackup(id,receipt);armStorage();}
     }
     void flush();
   }
@@ -1214,6 +1245,7 @@ function createPlayStartHandoff(win, {
       timer = win.setTimeout(flush, Math.max(1000, retryAt-now()));
   }
   function flush() {
+    if(!task)restoreVolatile();
     if (!backup || task) return flushRecovered();
     if (win.navigator.onLine === false) return;
     const armBackup = () => {
@@ -1316,7 +1348,13 @@ function createPlayStartHandoff(win, {
             await backup.removeIfEqual(id,backed.get(id));
             backed.delete(id);
           }
+          if(raw==null) {
+            try {
+              if(win.localStorage.getItem(key)===JSON.stringify(receipt))win.localStorage.removeItem(key);
+            } catch { deferred=true;return; }
+          }
           memory.delete(id);
+          volatile.delete(id);
           createdHere.delete(id);
           observedOnDisk.delete(id);
         };
@@ -1347,6 +1385,7 @@ function createPlayStartHandoff(win, {
       report("start_handoff_deferred");
     }).finally(() => {
       task=undefined;
+      armStorage();
       if (followup) { followup=false; void flush(); }
       else arm();
     });
@@ -1354,7 +1393,7 @@ function createPlayStartHandoff(win, {
   }
   win.addEventListener("online", flush);
   win.addEventListener("pageshow", flush);
-  win.addEventListener("pagehide", flush);
+  win.addEventListener("pagehide", ()=>{restoreVolatile(false);void flush();});
   win.document?.addEventListener("visibilitychange",()=>{if(win.document.visibilityState==="visible")void flush();});
   void flush();
   return {record, flush};
