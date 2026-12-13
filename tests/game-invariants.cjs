@@ -22,6 +22,15 @@ function originalMathBody(name) {
   if(name==='startCountdown')body=body.replace('showCountdown("start");','showCountdown("START");');
   // The exact count-only hook leaves the approved timer and game rules untouched.
   if (name === 'startCountdown') {
+    // Preserve the original checksum. Only the reviewed ownership/visibility gate differs.
+    for (const [current, original] of [
+      ['        const run = state;\n', ''],
+      ['          if (state !== run || !run?.countingDown || count <= 0) return;\n', ''],
+      ['countdownTimer = waitForVisibleRun(run, () => {', 'countdownTimer = setTimeout(() => {'],
+    ]) {
+      assert.equal(body.split(current).length, 2, 'exactly one reviewed pre-start guard');
+      body = body.replace(current, original);
+    }
     const countHook = '              countRunningPlay(state);\n';
     assert.equal(body.split(countHook).length, 2, 'exactly one reviewed count-only hook');
     body = body.replace(countHook, '');

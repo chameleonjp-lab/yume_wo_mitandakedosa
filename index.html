@@ -1925,9 +1925,11 @@ function createPlayStartHandoff(win, {
       }
 
       function startCountdown() {
+        const run = state;
         let count = 3;
         showCountdown(count);
         countdownInterval = setInterval(() => {
+          if (state !== run || !run?.countingDown || count <= 0) return;
           count -= 1;
           if (count > 0) {
             showCountdown(count);
@@ -1935,7 +1937,7 @@ function createPlayStartHandoff(win, {
             clearInterval(countdownInterval);
             countdownInterval = null;
             showCountdown("start");
-            countdownTimer = setTimeout(() => {
+            countdownTimer = waitForVisibleRun(run, () => {
               if (!state) return;
               countdownOverlay.classList.remove("show");
               countdownOverlay.textContent = "";
@@ -1948,6 +1950,26 @@ function createPlayStartHandoff(win, {
           }
         }, 1000);
       }
+
+      // Only the transition into a playable run waits. Never restart a running game.
+      let pageAway = false, deferredStart = null;
+      function waitForVisibleRun(run, begin, delay) {
+        const id = setTimeout(function ready() {
+          if (countdownTimer !== id || state !== run || !run?.countingDown ||
+              !gameScreen.classList.contains("active")) return;
+          if (pageAway || document.hidden) { deferredStart = ready; return; }
+          deferredStart = null;
+          countdownTimer = null;
+          begin();
+        }, delay);
+        return id;
+      }
+      function resumeCountdown() {
+        if (!pageAway && !document.hidden) deferredStart?.();
+      }
+      window.addEventListener("pagehide", () => { pageAway = true; });
+      window.addEventListener("pageshow", () => { pageAway = false; resumeCountdown(); });
+      document.addEventListener("visibilitychange", resumeCountdown);
 
       function showCountdown(text) {
         sound.play(typeof text === "number" ? "countdown" : "start");
@@ -1966,6 +1988,7 @@ function createPlayStartHandoff(win, {
       }
 
       function clearCountdownTimers() {
+        deferredStart = null;
         if (countdownTimer) {
           clearTimeout(countdownTimer);
           countdownTimer = null;
