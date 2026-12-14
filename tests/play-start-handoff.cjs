@@ -21,7 +21,10 @@ function game(html) {
  let seq=0, sends=0;
  const timeouts=new Map(), intervals=new Map();
  const clear=(map,id)=>map.delete(id);
+ const events={},listen=(k,f)=>events[k]=f;
  const model={
+  window:{addEventListener:listen},document:{hidden:false,addEventListener:listen},
+  gameScreen:{classList:{contains:()=>true}},
   state:{countingDown:true,running:false},countedStarts:new WeakSet(),countStart:{record:()=>sends++},
   countdownInterval:null,countdownTimer:null,frameId:null,lastStamp:null,performance:{now:()=>t},
   cancelAnimationFrame(){},updateGame(){},requestAnimationFrame(){return ++seq;},showCountdown(){},
@@ -31,7 +34,7 @@ function game(html) {
  };
  const ctx=vm.createContext(model);
  new vm.Script(hook+actual.replace(/if \(globalThis\.location[^\n]+import[^\n]+/,'legacy();')).runInContext(ctx);
- return {ctx,sends:()=>sends,interval:()=>{for(const run of intervals.values())run();},
+ return {ctx,fire:k=>events[k]?.(),pending:()=>[...timeouts.values()][0],sends:()=>sends,interval:()=>{for(const run of intervals.values())run();},
   timeouts:()=>{for(const [k,run] of timeouts){timeouts.delete(k);run();}}};
 }
 test('existing countdown and stopLoop retain true start boundary and do not count cancelled or repeated play',()=>{
@@ -97,4 +100,27 @@ test('legacy UUID-aware API is used once; re-opened durable handoff stays on the
  assert.deepEqual(calls,[{slug,id:uuid(44),mode:'default',startedAt:t},
    {slug,id:uuid(44),mode:'default',startedAt:t,legacyOwned:true}]);
  assert.equal(data.size,0);
+});
+
+test('hidden final 450ms callback waits for foreground and page return exactly once',()=>{
+ const g=game(source);
+ g.ctx.startCountdown();for(let i=0;i<3;i++)g.interval();
+ g.ctx.document.hidden=true;g.timeouts();
+ assert.equal(g.sends(),0);assert.equal(g.ctx.state.running,false);
+ g.fire('pagehide');g.ctx.document.hidden=false;g.fire('visibilitychange');assert.equal(g.sends(),0);
+ g.fire('pageshow');assert.equal(g.sends(),1);assert.equal(g.ctx.state.running,true);
+ const frame=g.ctx.frameId;
+ g.fire('visibilitychange');g.fire('pageshow');
+ assert.equal(g.sends(),1);assert.equal(g.ctx.frameId,frame);
+});
+
+test('a delayed final callback must not revive a retired run or start its replacement',()=>{
+ const g=game(source);
+ g.ctx.startCountdown();for(let i=0;i<3;i++)g.interval();
+ const old=g.pending();g.ctx.document.hidden=true;g.timeouts();
+ g.ctx.state.countingDown=false;g.ctx.stopLoop();g.ctx.document.hidden=false;
+ old();g.fire('visibilitychange');assert.equal(g.ctx.state.running,false);assert.equal(g.sends(),0);
+ g.ctx.state={countingDown:true,running:false};g.ctx.startCountdown();old();g.fire('pageshow');
+ assert.equal(g.ctx.state.running,false);assert.equal(g.sends(),0);
+ for(let i=0;i<3;i++)g.interval();g.timeouts();assert.equal(g.sends(),1);
 });
